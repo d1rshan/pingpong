@@ -47,6 +47,7 @@ const (
 
 type messageLine struct {
 	Timestamp string
+	Time      time.Time
 	Sender    string
 	Body      string
 	Kind      messageKind
@@ -94,6 +95,7 @@ type model struct {
 	commandSuggestions []string
 	suggestionIndex    int
 	theme              UITheme
+	unreadBelow        int
 }
 
 type wsEventMsg struct {
@@ -118,6 +120,7 @@ func NewModel(cfg Config, ws *SocketClient) *model {
 		focusedPane:        focusInput,
 		suggestionIndex:    -1,
 		commandSuggestions: nil,
+		unreadBelow:        0,
 		theme: UITheme{
 			Border:       lipgloss.Color("240"),
 			Muted:        lipgloss.Color("244"),
@@ -229,6 +232,9 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		case "down":
 			if m.scrollOffset > 0 {
 				m.scrollOffset--
+				if m.scrollOffset == 0 {
+					m.unreadBelow = 0
+				}
 			}
 			return m, nil
 		case "pgup":
@@ -239,10 +245,12 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				m.scrollOffset -= 8
 			} else {
 				m.scrollOffset = 0
+				m.unreadBelow = 0
 			}
 			return m, nil
 		case "end":
 			m.scrollOffset = 0
+			m.unreadBelow = 0
 			return m, nil
 		default:
 			if msg.Type == tea.KeyRunes || msg.Type == tea.KeySpace {
@@ -318,6 +326,7 @@ func (m *model) switchRoom(room string) {
 	m.currentRoom = room
 	m.ensureRoom(room)
 	m.scrollOffset = 0
+	m.unreadBelow = 0
 	m.setStatus(statusSuccess, "switched to room "+room, 2*time.Second)
 }
 
@@ -359,6 +368,7 @@ func (m *model) addMessage(env protocol.Envelope, kind messageKind) {
 	m.ensureRoom(room)
 	m.messages[room] = append(m.messages[room], messageLine{
 		Timestamp: formatTime(env.TS),
+		Time:      parseTimestamp(env.TS),
 		Sender:    defaultSender(env.Sender),
 		Body:      env.Body,
 		Kind:      kind,
@@ -367,10 +377,12 @@ func (m *model) addMessage(env protocol.Envelope, kind messageKind) {
 		m.messages[room] = m.messages[room][len(m.messages[room])-500:]
 	}
 	if room == m.currentRoom && m.scrollOffset > 0 {
+		m.unreadBelow++
 		return
 	}
 	if room == m.currentRoom {
 		m.scrollOffset = 0
+		m.unreadBelow = 0
 	}
 }
 
@@ -567,45 +579,39 @@ func (m *model) renderRooms(width, height int) string {
 
 func (m *model) renderChat(width, height int) string {
 	lines := m.messages[m.currentRoom]
-	maxLines := max(1, height-2)
-	end := len(lines) - m.scrollOffset
+	contentWidth := max(10, width-4)
+	rendered := m.buildMessageLines(lines, contentWidth)
+	contentHeight := max(1, height-2)
+	messageSlots := max(1, contentHeight-1)
+	maxOffset := max(0, len(rendered)-messageSlots)
+	offset := m.scrollOffset
+	if offset > maxOffset {
+		offset = maxOffset
+	}
+	end := len(rendered) - offset
 	if end < 0 {
 		end = 0
 	}
-	if end > len(lines) {
-		end = len(lines)
-	}
-	start := end - maxLines
+	start := end - messageSlots
 	if start < 0 {
 		start = 0
 	}
-	visible := lines[start:end]
+	visible := rendered[start:end]
 
 	b := strings.Builder{}
-	header := fmt.Sprintf("Room: %s", m.currentRoom)
-	if m.scrollOffset > 0 {
-		header += fmt.Sprintf(" (scroll +%d)", m.scrollOffset)
+	headerParts := []string{lipgloss.NewStyle().Bold(true).Render("Room: " + m.currentRoom)}
+	if offset > 0 {
+		headerParts = append(headerParts, lipgloss.NewStyle().Foreground(m.theme.Warning).Render(fmt.Sprintf("Scrolled up %d", offset)))
 	}
-	b.WriteString(lipgloss.NewStyle().Bold(true).Render(header) + "\n")
-	if len(visible) == 0 {
+	if m.unreadBelow > 0 {
+		headerParts = append(headerParts, lipgloss.NewStyle().Foreground(m.theme.Accent).Render(fmt.Sprintf("New messages %d", m.unreadBelow)))
+	}
+	b.WriteString(strings.Join(headerParts, " • ") + "\n")
+	if len(rendered) == 0 {
 		b.WriteString(lipgloss.NewStyle().Foreground(m.theme.Muted).Render("No messages yet") + "\n")
 	}
-	for _, line := range visible {
-		timeStyle := lipgloss.NewStyle().Foreground(m.theme.Muted)
-		senderStyle := lipgloss.NewStyle().Bold(true)
-		bodyStyle := lipgloss.NewStyle()
-		switch line.Kind {
-		case messageKindSystem:
-			senderStyle = senderStyle.Foreground(m.theme.System)
-			bodyStyle = bodyStyle.Foreground(m.theme.System)
-		case messageKindError:
-			senderStyle = senderStyle.Foreground(m.theme.Error)
-			bodyStyle = bodyStyle.Foreground(m.theme.Error)
-		default:
-			senderStyle = senderStyle.Foreground(m.theme.Accent)
-		}
-		formatted := fmt.Sprintf("%s %s %s", timeStyle.Render("["+line.Timestamp+"]"), senderStyle.Render(line.Sender+":"), bodyStyle.Render(line.Body))
-		b.WriteString(formatted + "\n")
+	for _, renderedLine := range visible {
+		b.WriteString(renderedLine + "\n")
 	}
 	style := lipgloss.NewStyle().Width(width).Height(height).Border(lipgloss.RoundedBorder()).Padding(0, 1).BorderForeground(m.theme.Border)
 	if m.focusedPane == focusChat {
@@ -670,15 +676,114 @@ func (m *model) renderHelpPanel(width int) string {
 	return style.Render(b.String())
 }
 
+func (m *model) buildMessageLines(lines []messageLine, width int) []string {
+	if len(lines) == 0 {
+		return nil
+	}
+	const groupWindow = 2 * time.Minute
+	output := make([]string, 0, len(lines)*2)
+	for i, line := range lines {
+		showPrefix := true
+		if line.Kind == messageKindChat && i > 0 {
+			prev := lines[i-1]
+			if prev.Kind == messageKindChat && prev.Sender == line.Sender {
+				delta := line.Time.Sub(prev.Time)
+				if delta >= 0 && delta <= groupWindow {
+					showPrefix = false
+				}
+			}
+		}
+		if showPrefix && len(output) > 0 {
+			output = append(output, "")
+		}
+
+		timeStyle := lipgloss.NewStyle().Foreground(m.theme.Muted)
+		senderStyle := lipgloss.NewStyle().Bold(true)
+		bodyStyle := lipgloss.NewStyle()
+		switch line.Kind {
+		case messageKindSystem:
+			senderStyle = senderStyle.Foreground(m.theme.System)
+			bodyStyle = bodyStyle.Foreground(m.theme.System)
+		case messageKindError:
+			senderStyle = senderStyle.Foreground(m.theme.Error)
+			bodyStyle = bodyStyle.Foreground(m.theme.Error)
+		default:
+			senderStyle = senderStyle.Foreground(m.theme.Accent)
+		}
+
+		prefixPlain := fmt.Sprintf("[%s] %s: ", line.Timestamp, line.Sender)
+		prefixWidth := lipgloss.Width(prefixPlain)
+		useCompact := false
+		if width < prefixWidth+8 {
+			useCompact = true
+			prefixPlain = fmt.Sprintf("%s: ", line.Sender)
+			prefixWidth = lipgloss.Width(prefixPlain)
+		}
+		bodyWidth := width - prefixWidth
+		if bodyWidth < 8 {
+			bodyWidth = width
+		}
+
+		bodyLines := wrapText(line.Body, bodyWidth)
+		if len(bodyLines) == 0 {
+			bodyLines = []string{""}
+		}
+		indent := strings.Repeat(" ", prefixWidth)
+		for j, bodyLine := range bodyLines {
+			if j == 0 && showPrefix {
+				prefixRendered := timeStyle.Render("["+line.Timestamp+"]") + " " + senderStyle.Render(line.Sender+":") + " "
+				if useCompact {
+					prefixRendered = senderStyle.Render(line.Sender+":") + " "
+				}
+				output = append(output, prefixRendered+bodyStyle.Render(bodyLine))
+				continue
+			}
+			output = append(output, indent+bodyStyle.Render(bodyLine))
+		}
+	}
+	return output
+}
+
+func wrapText(text string, width int) []string {
+	if width <= 0 {
+		return []string{text}
+	}
+
+	sections := strings.Split(text, "\n")
+	lines := make([]string, 0, len(sections))
+	for _, section := range sections {
+		words := strings.Fields(section)
+		if len(words) == 0 {
+			lines = append(lines, "")
+			continue
+		}
+		line := words[0]
+		for _, word := range words[1:] {
+			if lipgloss.Width(line)+1+lipgloss.Width(word) > width {
+				lines = append(lines, line)
+				line = word
+				continue
+			}
+			line = line + " " + word
+		}
+		lines = append(lines, line)
+	}
+	return lines
+}
+
 func formatTime(ts string) string {
+	return parseTimestamp(ts).Format("15:04:05")
+}
+
+func parseTimestamp(ts string) time.Time {
 	if ts == "" {
-		return time.Now().Format("15:04:05")
+		return time.Now()
 	}
 	t, err := time.Parse(time.RFC3339Nano, ts)
 	if err != nil {
-		return time.Now().Format("15:04:05")
+		return time.Now()
 	}
-	return t.Local().Format("15:04:05")
+	return t.Local()
 }
 
 func defaultSender(sender string) string {
