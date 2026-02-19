@@ -85,6 +85,15 @@ type UITheme struct {
 	ActiveBorder lipgloss.Color
 }
 
+const pingPongASCIIArt = `
+██████╗ ██╗███╗   ██╗ ██████╗ ██████╗  ██████╗ ███╗   ██╗ ██████╗ 
+██╔══██╗██║████╗  ██║██╔════╝ ██╔══██╗██╔═══██╗████╗  ██║██╔════╝ 
+██████╔╝██║██╔██╗ ██║██║  ███╗██████╔╝██║   ██║██╔██╗ ██║██║  ███╗
+██╔═══╝ ██║██║╚██╗██║██║   ██║██╔═══╝ ██║   ██║██║╚██╗██║██║   ██║
+██║     ██║██║ ╚████║╚██████╔╝██║     ╚██████╔╝██║ ╚████║╚██████╔╝
+╚═╝     ╚═╝╚═╝  ╚═══╝ ╚═════╝ ╚═╝      ╚═════╝ ╚═╝  ╚═══╝ ╚═════╝ 
+`
+
 type model struct {
 	cfg Config
 	ws  *SocketClient
@@ -158,15 +167,15 @@ func NewModel(cfg Config, ws *SocketClient) *model {
 		historyIndex:       -1,
 		historyTemp:        "",
 		theme: UITheme{
-			Border:       lipgloss.Color("67"),
-			Muted:        lipgloss.Color("244"),
-			Accent:       lipgloss.Color("45"),
+			Border:       lipgloss.Color("111"),
+			Muted:        lipgloss.Color("245"),
+			Accent:       lipgloss.Color("51"),
 			Success:      lipgloss.Color("42"),
-			Warning:      lipgloss.Color("214"),
-			Error:        lipgloss.Color("196"),
-			System:       lipgloss.Color("111"),
+			Warning:      lipgloss.Color("220"),
+			Error:        lipgloss.Color("203"),
+			System:       lipgloss.Color("117"),
 			InputBg:      lipgloss.Color("236"),
-			ActiveBorder: lipgloss.Color("45"),
+			ActiveBorder: lipgloss.Color("87"),
 		},
 	}
 }
@@ -633,20 +642,25 @@ func (m *model) resetSuggestions() {
 }
 
 func (m *model) View() string {
-	if m.width == 0 || m.height == 0 {
-		return "loading..."
+	width := m.width
+	height := m.height
+	if width <= 0 {
+		width = 80
+	}
+	if height <= 0 {
+		height = 24
 	}
 	if m.phase == phasePreJoin {
-		return m.renderPreJoin(m.width, m.height)
+		return m.renderPreJoin(width, height)
 	}
 
-	header := m.renderHeader(m.width)
-	banner := m.renderConnectionBanner(m.width)
-	panes := m.renderPanes(m.width, m.height)
-	status := m.renderStatusBar(m.width)
-	hint := m.renderCommandHint(m.width)
-	input := m.renderInput(m.width)
-	footer := m.renderFooterHelp(m.width)
+	header := m.renderHeader(width)
+	banner := m.renderConnectionBanner(width)
+	panes := m.renderPanes(width, height)
+	status := m.renderStatusBar(width)
+	hint := m.renderCommandHint(width)
+	input := m.renderInput(width)
+	footer := m.renderFooterHelp(width)
 
 	sections := []string{header}
 	if banner != "" {
@@ -660,55 +674,88 @@ func (m *model) View() string {
 
 	base := strings.Join(sections, "\n")
 	if m.showHelp {
-		return m.renderHelpOverlay(base)
+		return m.renderHelpOverlay(base, width, height)
 	}
 	return base
 }
 
 func (m *model) renderPreJoin(width, height int) string {
-	title := lipgloss.NewStyle().Bold(true).Foreground(m.theme.Accent).Render("PingPong")
-	subtitle := lipgloss.NewStyle().Foreground(m.theme.Muted).Render("Pick a name and room to join")
+	panelWidth := min(width-6, 86)
+	if panelWidth < 58 {
+		panelWidth = min(width-4, 58)
+	}
+	fieldWidth := min(36, max(24, panelWidth-24))
 
-	nickStyle := lipgloss.NewStyle().Padding(0, 1)
-	roomStyle := lipgloss.NewStyle().Padding(0, 1)
+	titleStyle := lipgloss.NewStyle().Foreground(m.theme.Accent).Bold(true)
+	subtitleStyle := lipgloss.NewStyle().Foreground(m.theme.System).Align(lipgloss.Center)
+	labelStyle := lipgloss.NewStyle().Foreground(m.theme.Muted).Align(lipgloss.Center)
+	activeLabelStyle := lipgloss.NewStyle().Foreground(m.theme.Accent).Bold(true).Align(lipgloss.Center)
+
+	baseFieldStyle := lipgloss.NewStyle().
+		Width(fieldWidth).
+		Padding(0, 1).
+		Align(lipgloss.Left).
+		Border(lipgloss.RoundedBorder()).
+		BorderForeground(m.theme.Border)
+	activeFieldStyle := baseFieldStyle.BorderForeground(m.theme.ActiveBorder).Bold(true)
+
+	nickStyle := baseFieldStyle
+	roomStyle := baseFieldStyle
 	if m.prejoinField == prejoinFieldNick {
-		nickStyle = nickStyle.Border(lipgloss.RoundedBorder()).BorderForeground(m.theme.ActiveBorder)
+		nickStyle = activeFieldStyle
 	}
 	if m.prejoinField == prejoinFieldRoom {
-		roomStyle = roomStyle.Border(lipgloss.RoundedBorder()).BorderForeground(m.theme.ActiveBorder)
+		roomStyle = activeFieldStyle
 	}
 
-	nickLabel := "Nickname: " + m.prejoinNick
+	nickLabel := m.prejoinNick
 	if strings.TrimSpace(m.prejoinNick) == "" {
-		nickLabel = "Nickname: "
+		nickLabel = lipgloss.NewStyle().Foreground(m.theme.Muted).Render("your_name")
 	}
-	roomLabel := "Room: " + m.prejoinRoom
+	roomLabel := m.prejoinRoom
 	if strings.TrimSpace(m.prejoinRoom) == "" {
-		roomLabel = "Room: "
+		roomLabel = lipgloss.NewStyle().Foreground(m.theme.Muted).Render("general")
 	}
 
-	lines := []string{
-		title,
+	ascii := titleStyle.Render(strings.Trim(pingPongASCIIArt, "\n"))
+	subtitle := subtitleStyle.Render("Realtime terminal chat")
+
+	nickHeading := labelStyle.Render("Nickname")
+	if m.prejoinField == prejoinFieldNick {
+		nickHeading = activeLabelStyle.Render("Nickname")
+	}
+	roomHeading := labelStyle.Render("Room")
+	if m.prejoinField == prejoinFieldRoom {
+		roomHeading = activeLabelStyle.Render("Room")
+	}
+
+	nickField := lipgloss.JoinVertical(lipgloss.Center, nickHeading, nickStyle.Render(nickLabel))
+	roomField := lipgloss.JoinVertical(lipgloss.Center, roomHeading, roomStyle.Render(roomLabel))
+
+	helpLine := lipgloss.NewStyle().Foreground(m.theme.Muted).Align(lipgloss.Center).Render("Tab switch field  •  Enter join  •  Ctrl+C quit")
+	blocks := []string{
+		ascii,
 		subtitle,
 		"",
-		nickStyle.Render(nickLabel),
-		roomStyle.Render(roomLabel),
+		nickField,
 		"",
-		lipgloss.NewStyle().Foreground(m.theme.Muted).Render("Tab: switch field • Enter: join • Ctrl+C: quit"),
+		roomField,
+		"",
+		helpLine,
 	}
 	if m.prejoinError != "" {
-		lines = append(lines, lipgloss.NewStyle().Foreground(m.theme.Error).Render(m.prejoinError))
+		blocks = append(blocks, "", lipgloss.NewStyle().Foreground(m.theme.Error).Align(lipgloss.Center).Render(m.prejoinError))
 	}
+	content := lipgloss.JoinVertical(lipgloss.Center, blocks...)
 
 	panel := lipgloss.NewStyle().
-		Width(min(width-4, 64)).
-		Padding(1, 2).
-		Border(lipgloss.RoundedBorder()).
+		Width(panelWidth).
+		Padding(0, 1).
+		Align(lipgloss.Center).
+		Border(lipgloss.DoubleBorder()).
 		BorderForeground(m.theme.Border).
-		Render(strings.Join(lines, "\n"))
-
-	base := strings.Repeat("\n", max(0, height-1))
-	return overlayCenter(panel, base, width, height)
+		Render(content)
+	return lipgloss.Place(width, height, lipgloss.Center, lipgloss.Center, panel)
 }
 
 func (m *model) renderHeader(width int) string {
@@ -772,8 +819,14 @@ func (m *model) renderPanes(width, height int) string {
 		contentHeight = 6
 	}
 
-	roomPane := m.renderRooms(leftWidth, contentHeight)
-	chatPane := m.renderChat(rightWidth, contentHeight)
+	// Pane styles apply 1-char border and horizontal padding (total +4 width, +2 height).
+	// Reserve that chrome here so the final rendered panes fit the terminal width.
+	roomInnerWidth := max(1, leftWidth-4)
+	chatInnerWidth := max(1, rightWidth-4)
+	paneInnerHeight := max(1, contentHeight-2)
+
+	roomPane := m.renderRooms(roomInnerWidth, paneInnerHeight)
+	chatPane := m.renderChat(chatInnerWidth, paneInnerHeight)
 	return lipgloss.JoinHorizontal(lipgloss.Top, roomPane, strings.Repeat(" ", gap), chatPane)
 }
 
@@ -923,13 +976,16 @@ func (m *model) renderHelpPanel(width int) string {
 	return style.Render(b.String())
 }
 
-func (m *model) renderHelpOverlay(base string) string {
-	panelWidth := min(m.width-6, 60)
+func (m *model) renderHelpOverlay(base string, width, height int) string {
+	_ = base
+	panelWidth := min(width-6, 60)
 	if panelWidth < 30 {
-		panelWidth = min(m.width-4, 40)
+		panelWidth = min(width-4, 40)
 	}
 	panel := m.renderHelpPanel(panelWidth)
-	return overlayCenter(panel, base, m.width, m.height)
+	hint := lipgloss.NewStyle().Foreground(m.theme.Muted).Render("Press ? to close")
+	modal := lipgloss.JoinVertical(lipgloss.Center, panel, hint)
+	return lipgloss.Place(width, height, lipgloss.Center, lipgloss.Center, modal)
 }
 
 func (m *model) buildMessageLines(lines []messageLine, width int) []string {
