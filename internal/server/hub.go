@@ -182,9 +182,6 @@ func (h *Hub) removeRoomMemberLocked(room string, c *Client) {
 		return
 	}
 	delete(members, c)
-	if len(members) == 0 {
-		delete(h.rooms, room)
-	}
 }
 
 func (h *Hub) removeClientLocked(c *Client) {

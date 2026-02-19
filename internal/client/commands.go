@@ -25,17 +25,25 @@ type ParsedCommand struct {
 }
 
 type commandSpec struct {
-	kind     CommandKind
-	usage    string
-	requires bool
+	kind       CommandKind
+	usage      string
+	requires   bool
+	deprecated bool
+	errorHint  string
 }
 
 var commandSpecs = map[string]commandSpec{
 	"/join":  {kind: CommandJoin, usage: "/join <room>", requires: true},
 	"/rooms": {kind: CommandRooms, usage: "/rooms"},
-	"/nick":  {kind: CommandNick, usage: "/nick <new_name>", requires: true},
-	"/help":  {kind: CommandHelp, usage: "/help"},
-	"/quit":  {kind: CommandQuit, usage: "/quit"},
+	"/nick": {
+		kind:       CommandNick,
+		usage:      "/nick <new_name>",
+		requires:   true,
+		deprecated: true,
+		errorHint:  "nickname is fixed for this session; reconnect to change",
+	},
+	"/help": {kind: CommandHelp, usage: "/help"},
+	"/quit": {kind: CommandQuit, usage: "/quit"},
 }
 
 func ParseCommand(line string) ParsedCommand {
@@ -50,6 +58,11 @@ func ParseCommand(line string) ParsedCommand {
 	}
 
 	cmd := ParsedCommand{Kind: spec.kind, IsValid: true, Usage: spec.usage}
+	if spec.deprecated {
+		cmd.IsValid = false
+		cmd.ErrorHint = spec.errorHint
+		return cmd
+	}
 	if spec.requires {
 		if len(parts) < 2 {
 			cmd.IsValid = false
@@ -68,7 +81,10 @@ func SuggestCommands(prefix string) []string {
 	}
 
 	matches := make([]string, 0, len(commandSpecs))
-	for cmd := range commandSpecs {
+	for cmd, spec := range commandSpecs {
+		if spec.deprecated {
+			continue
+		}
 		if strings.HasPrefix(cmd, prefix) {
 			matches = append(matches, cmd)
 		}
@@ -80,8 +96,33 @@ func SuggestCommands(prefix string) []string {
 func CommandUsageList() []string {
 	usages := make([]string, 0, len(commandSpecs))
 	for _, spec := range commandSpecs {
+		if spec.deprecated {
+			continue
+		}
 		usages = append(usages, spec.usage)
 	}
 	sort.Strings(usages)
 	return usages
+}
+
+func CommandUsageHint(prefix string) string {
+	prefix = strings.TrimSpace(prefix)
+	if prefix == "" {
+		return ""
+	}
+	if spec, ok := commandSpecs[prefix]; ok {
+		if spec.deprecated {
+			return ""
+		}
+		return spec.usage
+	}
+	for cmd, spec := range commandSpecs {
+		if spec.deprecated {
+			continue
+		}
+		if strings.HasPrefix(cmd, prefix) {
+			return spec.usage
+		}
+	}
+	return ""
 }

@@ -119,9 +119,7 @@ func ValidateIncoming(env Envelope, limits Limits) error {
 			return err
 		}
 	case TypeNick:
-		if err := ValidateNickname(env.Sender, limits); err != nil {
-			return err
-		}
+		return errors.New("nickname changes are disabled")
 	case TypeRooms:
 		// request/response; no required fields
 	}

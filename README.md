@@ -26,13 +26,16 @@ Useful client flags:
 go run ./cmd/client --nick alice --room general --host 127.0.0.1 --port 8080
 ```
 
+On startup, the TUI shows a pre-join screen to choose nickname and room before connecting.
+
 ## Commands
 
 - `/join <room>` switch to a room (creates if needed)
 - `/rooms` request room list from server
-- `/nick <name>` change nickname
 - `/help` show command help
 - `/quit` quit client
+
+Room switching is primarily done from the Rooms pane (`Up/Down` + `Enter`).
 
 ## Server Config
 

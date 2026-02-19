@@ -36,4 +36,7 @@ func TestValidateIncoming(t *testing.T) {
 	if err := ValidateIncoming(Envelope{Type: TypeSwitchRoom, Room: ""}, limits); err == nil {
 		t.Fatalf("expected missing room error")
 	}
+	if err := ValidateIncoming(Envelope{Type: TypeNick, Sender: "alice"}, limits); err == nil {
+		t.Fatalf("expected nickname change to be rejected")
+	}
 }

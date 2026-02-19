@@ -54,6 +54,32 @@ func TestHubDropsSlowConsumer(t *testing.T) {
 	}
 }
 
+func TestRoomPersistsAfterLastMemberLeaves(t *testing.T) {
+	h := NewHub(protocol.DefaultLimits(), 4)
+
+	c := h.NewClient(nil, "alice")
+	if err := h.AddClient(c, "general"); err != nil {
+		t.Fatalf("add client: %v", err)
+	}
+	if err := h.SwitchRoom(c, "random"); err != nil {
+		t.Fatalf("switch room: %v", err)
+	}
+
+	rooms := h.RoomNames()
+	if !containsRoom(rooms, "general") {
+		t.Fatalf("expected general to persist in room list, got %#v", rooms)
+	}
+	if !containsRoom(rooms, "random") {
+		t.Fatalf("expected random in room list, got %#v", rooms)
+	}
+
+	h.RemoveClient(c)
+	rooms = h.RoomNames()
+	if !containsRoom(rooms, "general") || !containsRoom(rooms, "random") {
+		t.Fatalf("expected rooms to remain after disconnect, got %#v", rooms)
+	}
+}
+
 func drainContainsType(ch <-chan protocol.Envelope, typ string) bool {
 	found := false
 	for {
@@ -76,4 +102,13 @@ func containsClient(h *Hub, c *Client) bool {
 	defer h.mu.Unlock()
 	_, ok := h.clients[c]
 	return ok
+}
+
+func containsRoom(rooms []string, want string) bool {
+	for _, room := range rooms {
+		if room == want {
+			return true
+		}
+	}
+	return false
 }

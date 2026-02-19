@@ -17,7 +17,7 @@ func TestParseCommand(t *testing.T) {
 		{in: "/join room1", kind: CommandJoin, arg: "room1", valid: true},
 		{in: "/join", kind: CommandJoin, valid: false, errorHint: "usage: /join <room>"},
 		{in: "/rooms", kind: CommandRooms, valid: true},
-		{in: "/nick alice", kind: CommandNick, arg: "alice", valid: true},
+		{in: "/nick alice", kind: CommandNick, valid: false, errorHint: "nickname is fixed for this session; reconnect to change"},
 		{in: "/help", kind: CommandHelp, valid: true},
 		{in: "/quit", kind: CommandQuit, valid: true},
 		{in: "/invalid", kind: CommandUnknown, valid: false, errorHint: "unknown command; try /help"},
@@ -33,7 +33,7 @@ func TestParseCommand(t *testing.T) {
 
 func TestSuggestCommands(t *testing.T) {
 	suggestions := SuggestCommands("/n")
-	if len(suggestions) != 1 || suggestions[0] != "/nick" {
+	if len(suggestions) != 0 {
 		t.Fatalf("unexpected suggestions: %#v", suggestions)
 	}
 
